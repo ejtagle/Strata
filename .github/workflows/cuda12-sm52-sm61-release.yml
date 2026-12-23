@@ -150,7 +150,7 @@ jobs:
 
           Built with CUDA 12.9.2. The package contains strata.exe, strata-vision.exe, the CUDA and MSVC runtime DLLs, BUILD.json, and licenses. The picture reader is built for both targets. Engine code for other architectures (sm_60, sm_70 and newer) is not in this two-architecture package.
 
-          SHA-256 of $env:ASSET: $env:SHA256
+          SHA-256 of ${env:ASSET}: ${env:SHA256}
 
           Extract the ZIP. Build provenance is in BUILD.json. This workflow proves compilation, packaging, and that the ZIP was produced; it does not run either GPU. The Maxwell sm_52 path is upstream's opt-in source path and remains a test path. Keep a previous release if you need to roll back.
 
