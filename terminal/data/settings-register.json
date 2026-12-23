@@ -21935,6 +21935,36 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_HC_Q8_WIDE",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/fused_gr.cu",
+     "line": 2679,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/OLDER_GPUS.md:144"
+   ],
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "Opt-in (off): sm_61, q4_lite geometry. Stages Q8_0 hyper-connection down weights with 16-byte loads into shared memory; bitwise. A single-P40 reporter measured +5.85% combined decode over 32 runs, and a GTX 1080 Ti +5.5-5.7%. From closed upstream PR #8269; not a 980Ti path.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_HC_REQ8",
    "backends": [
     "cuda-hip",
@@ -91595,6 +91625,37 @@
    "status": "rollback",
    "owner": "core/nv8211",
    "note": "0 = compute capability 12.1 (GB10, DGX Spark) turns off its released nv_defaults set (docs/DGX_SPARK_LINUX.md). 1 =1 also turns on the #8211 parts (engine/include/strata/core/nv8211.hpp, opt-in) on 12.1; =0 keeps them off even with STRATA_NV8211=1. REVIEW-NV 2026-12-07.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_SM52_TABLE",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/native_mmvq.cu",
+     "line": 6948,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/OLDER_GPUS.md:64",
+    "docs/OLDER_GPUS.md:145"
+   ],
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "Opt-in (off): sm_52 only, requires the experimental CUDA 12 build. Maxwell interleaved small-batch matvec rows from closed PR #3596, measured bitwise on a GTX TITAN X (Q6_K 2560x10240 T=1 354 -> 141 us). Not yet benchmarked on a GTX 980 Ti.",
    "retire_after": "",
    "retired_in": ""
   },

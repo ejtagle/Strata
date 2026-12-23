@@ -60,6 +60,10 @@ the build stops as before. `setup.py` does not install an engine for a Maxwell c
 code for it. On a PC with only Maxwell cards it lists the card as not supported, prints this recipe as a warning and stops. If you
 try the build, please post a short chat and one code answer from the card.
 
+The fork's Windows CUDA 12 release contains machine code for sm_52 alongside sm_61. Opt in to the Maxwell interleaved small-batch
+matvec table with `STRATA_SM52_TABLE=1`; it was measured bitwise against the default on a GTX TITAN X (sm_52), not yet on a
+GTX 980 Ti. It is off by default and makes no arithmetic change.
+
 ## NVIDIA: the CUDA 12 engine
 
 CUDA 13 dropped Pascal and Volta and cannot compile for them. Setup therefore keeps a second engine, built with CUDA 12.9 and
@@ -120,7 +124,7 @@ needed `-D_BITS_OPT_RANDOM_H` added to the host flags (#1074, not reproduced her
 
 ### What the flag changes
 
-`-DSTRATA_EXPERIMENTAL_SM60=ON` lowers the runtime floor to compute capability 6.0 and compiles the older cards' code paths into
+`-DSTRATA_EXPERIMENTAL_SM60=ON` lowers the runtime floor to compute capability 5.2 and compiles the older cards' code paths into
 that build only: the Volta prompt attention, the #540 attention kernel (used below sm_75), and the Pascal BF16 path. The
 ready-made CUDA 13 engine has none of them, so its kernels and output are unchanged.
 
@@ -137,6 +141,8 @@ sums round differently.
 | `STRATA_IQ_STAGE_TABLES=1` | Pascal | off | IQ3_XXS / IQ3_S tables staged in shared memory (bitwise the same output). |
 | `STRATA_DEQUANT_WIDE=0` | sm_61 | on | Back to the old dequantization. |
 | `STRATA_SM61_TABLE=0` | sm_61 | on | Back to the CUDA expert layout and `native_mmvq`. |
+| `STRATA_HC_Q8_WIDE=1` | sm_61, Q4 q4_lite | off | Stage Q8_0 hyper-connection down weights with 16-byte loads; bitwise, P40 reporter +5.85% decode. |
+| `STRATA_SM52_TABLE=1` | sm_52 | off | Interleaved small-batch matvec table measured on a GTX TITAN X; bitwise, not yet tested on a 980 Ti. |
 | `STRATA_DENSE_F32=1` | Pascal | off | Large dense GEMMs as `cublasSgemm`. |
 | `STRATA_BF16_TC=0\|1` | sm_7x | on below sm_75 | BF16 projections on the FP16 tensor cores. |
 | `STRATA_PROMPT_ATTN_OLD=1` | Volta | off | The decode kernel for prompts instead of the Volta kernel. |
