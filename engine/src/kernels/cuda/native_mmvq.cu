@@ -6408,6 +6408,19 @@ constexpr IlRows kIlRows_60[] = {
     {13, {{0, 2, 2, 2, 2}, {0, 4, 2, 2, 4}, {0, 2, 2, 2, 2}}},   // Q5_K
     {14, {{0, 2, 2, 2, 4}, {0, 0, 0, 4, 4}, {0, 0, 0, 4, 4}}},   // Q6_K
 };
+// Maxwell (sm_52), from the closed PR #3596's measurements on a GeForce
+// GTX TITAN X (24 SMs, CUDA 12.9), under the same 3% rule.  Maxwell has no
+// dp4a and no tensor cores: the integer-bound matvec reuses weights and
+// activations across rows.  Examples at 1..3 columns: Q6_K 2560x10240 at T=1
+// 354 -> 141 us; Q5_K at T=2 315 -> 253 us; Q6_K at T=3 519 -> 478 us.
+// Bitwise equal to native_mmvq (mmvq_il_parity); opt-in on sm_52 only.
+constexpr IlRows kIlRows_52[] = {
+    {23, {{0, 1, 2, 1, 4}, {0, 0, 0, 1, 1}, {0, 0, 0, 2, 2}}},   // IQ4_XS
+    {12, {{0, 2, 1, 2, 2}, {0, 0, 1, 1, 1}, {0, 1, 0, 0, 0}}},   // Q4_K
+    {13, {{0, 1, 1, 2, 0}, {0, 1, 4, 0, 0}, {0, 2, 2, 2, 0}}},   // Q5_K
+    {14, {{0, 0, 4, 1, 4}, {0, 2, 0, 0, 1}, {0, 0, 4, 1, 0}}},   // Q6_K
+    {11, {{0, 0, 0, 1, 0}, {0, 1, 0, 1, 1}, {0, 4, 0, 0, 0}}},   // Q3_K
+};
 // Pascal with dp4a (sm_61), read off mmvq_il_parity --bench --emit-table on a Tesla P40 (three runs: a cell is non-zero
 // only where every run picked a rows count that takes at least 3% off native_mmvq's time; where the runs disagreed on
 // the count, the one that won twice).  E.g. IQ4_XS 2560x10240 at 2 columns 112 -> 65 us, Q6_K 12288x2560 at 4
@@ -6627,6 +6640,15 @@ constexpr Il1Rows kIl1Rows_61[] = {
     {13, {0, 0, 0, 2, 2}},   // Q5_K
     {11, {0, 0, 2, 2, 2}},   // Q3_K
 };
+// Maxwell (sm_52), from PR #3596's mmvq_il_parity measurements on the same
+// GTX TITAN X: Q5_K 2560x10240 at one column 223 -> 129 us; Q6_K 354 -> 141 us.
+constexpr Il1Rows kIl1Rows_52[] = {
+    {23, {0, 0, 2, 0, 0}},   // IQ4_XS
+    {12, {0, 0, 2, 1, 1}},   // Q4_K
+    {13, {0, 0, 1, 1, 0}},   // Q5_K
+    {14, {0, 1, 1, 1, 1}},   // Q6_K
+    {11, {0, 2, 2, 1, 1}},   // Q3_K
+};
 constexpr Il1Rows kIl1Rows_80[] = {   // CMP 170HX, as kIlRows_80
     {23, {0, 0, 1, 4, 1}},   // IQ4_XS
     {12, {0, 0, 2, 2, 2}},   // Q4_K
@@ -6641,6 +6663,7 @@ constexpr Il1Rows kIl1Rows_70[] = {   // V100-SXM2-16GB (200W/1020MHz, two runs 
 };
 struct Il1Arch { int cc; const Il1Rows* t; size_t n; };
 constexpr Il1Arch kIl1Arch[] = {
+    {52, kIl1Rows_52, sizeof(kIl1Rows_52) / sizeof(Il1Rows)},   // Maxwell: measured on a GTX TITAN X
     {70, kIl1Rows_70, sizeof(kIl1Rows_70) / sizeof(Il1Rows)},
     {80, kIl1Rows_80, sizeof(kIl1Rows_80) / sizeof(Il1Rows)},
     {61, kIl1Rows_61, sizeof(kIl1Rows_61) / sizeof(Il1Rows)},
@@ -6666,6 +6689,7 @@ bool il_89_opt_in() {
 }
 struct IlArch { int cc; const IlRows* t; size_t n; };
 constexpr IlArch kIlArch[] = {
+    {52, kIlRows_52, sizeof(kIlRows_52) / sizeof(IlRows)},   // Maxwell: measured on a GTX TITAN X
     {60, kIlRows_60, sizeof(kIlRows_60) / sizeof(IlRows)},   // Pascal GP100: measured on a Tesla P100
     {61, kIlRows_61, sizeof(kIlRows_61) / sizeof(IlRows)},   // Pascal with dp4a: measured on a Tesla P40
     {75, kIlRows_75, sizeof(kIlRows_75) / sizeof(IlRows)},   // Turing: measured on an RTX 2080 Ti
@@ -6918,6 +6942,10 @@ bool sm60_table_on() { const char* v = std::getenv("STRATA_SM60_TABLE"); return 
 // Pascal (sm_61: Tesla P40 / P4, GTX 10 series; native dp4a): the same interleaved kernels (bitwise equal to
 // native_mmvq's, mmvq_il_parity), its own table kIlRows_61.  STRATA_SM61_TABLE=0 keeps native_mmvq's kernels.
 bool sm61_table_on() { const char* v = std::getenv("STRATA_SM61_TABLE"); return v == nullptr || std::atoi(v) != 0; }
+// Maxwell (sm_52): opt-in, measured on a GTX TITAN X (PR #3596).  The table
+// has never been benchmarked on a GTX 980 Ti, so only this explicit switch
+// admits it; unset keeps the previous native_mmvq path on sm_52.
+bool sm52_table_on() { const char* v = std::getenv("STRATA_SM52_TABLE"); return v != nullptr && std::atoi(v) != 0; }
 bool il_arch_ok() {
 #if defined(__HIPCC__)
     static const bool opt = [] {
@@ -6943,7 +6971,8 @@ bool il_arch_ok() {
         cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev);
         ok[dev] = (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
                    (major >= 8 || (major == 7 && minor < 5 && sm70_opt_in()) || (major == 7 && minor == 5 && sm75_il_on(major, minor)) ||
-                    (major == 6 && minor == 0 && sm60_table_on()) || (major == 6 && minor == 1 && sm61_table_on()))) ? 1 : -1;
+                    (major == 6 && minor == 0 && sm60_table_on()) || (major == 6 && minor == 1 && sm61_table_on()) ||
+                    (major == 5 && minor == 2 && sm52_table_on()))) ? 1 : -1;
     }
     return ok[dev] > 0;
 #endif

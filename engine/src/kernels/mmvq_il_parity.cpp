@@ -434,6 +434,15 @@ int check_tables() {
         ++bad;
         std::printf("FAIL table: the sm_60 table is not the P100's\n");
     }
+    // Maxwell (sm_52), PR #3596 / GTX TITAN X measurements: Q6_K at 3 columns
+    // and 2560 rows takes 2 rows a warp; at 4 columns and 6144 rows takes 4.
+    // One-column Q6_K at 6144 rows takes 1.  The switch in il_arch_ok is
+    // separate; this checks the pure per-architecture lookup.
+    if (native_mmvq_il_rows_for(52, 14, 3, 2560) != 2 || native_mmvq_il_rows_for(52, 14, 4, 6144) != 4 ||
+        native_mmvq_il_rows_for(52, 13, 2, 2560) != 1 || native_mmvq_il_rows_for(52, 14, 1, 6144) != 1) {
+        ++bad;
+        std::printf("FAIL table: the sm_52 table is not the TITAN X's\n");
+    }
     // sm_89 one column: only Q3_K with the tables on (the 4070 and the 4080 agree), else none; wider than 4: the plain kernels
     if (native_mmvq_il_rows_for(89, 11, 1, 2560) != 0 || native_mmvq_il_rows_for(89, 11, 1, 6144) != (opt89 ? 1 : 0) ||
         native_mmvq_il_rows_for(89, 12, 1, 6144) != 0) {
