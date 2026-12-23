@@ -108,7 +108,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:GITHUB_WORKSPACE 'out-engine-win-cuda12'
-          $folder = Get-ChildItem -LiteralPath $out -Directory -Filter 'strata-*-windows-x86_64-cuda-cuda12' |
+          $folder = Get-ChildItem -LiteralPath $out -Directory -Filter '*-windows-x86_64-cuda-cuda12' |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $folder) { throw "No CUDA 12 engine package folder under $out" }
           $cmakeFile = Join-Path $env:GITHUB_WORKSPACE 'engine\CMakeLists.txt'
