@@ -21942,13 +21942,13 @@
    "reads": [
     {
      "file": "engine/src/kernels/cuda/fused_gr.cu",
-     "line": 2679,
+     "line": 2682,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
    ],
    "parse": "flag",
-   "default_state": "off",
+   "default_state": "on",
    "code_default": null,
    "engine_sets": [],
    "engine_defaults": [],
@@ -21956,11 +21956,13 @@
    "launch_sets": [],
    "launch_reads": [],
    "doc_mentions": [
-    "docs/OLDER_GPUS.md:144"
+    "docs/OLDER_GPUS.md:144",
+    "docs/OLDER_GPUS.md:261",
+    "docs/OLDER_GPUS.md:263"
    ],
-   "status": "opt-in",
+   "status": "default",
    "owner": "kernels/cuda",
-   "note": "Opt-in (off): sm_61, q4_lite geometry. Stages Q8_0 hyper-connection down weights with 16-byte loads into shared memory; bitwise. A single-P40 reporter measured +5.85% combined decode over 32 runs, and a GTX 1080 Ti +5.5-5.7%. From closed upstream PR #8269; not a 980Ti path.",
+   "note": "On by default only where the q4_lite geometry is built for sm_61 (GTX 10 / Tesla P40); inactive on other compute capabilities and geometries. Stages Q8_0 hyper-connection down weights with 16-byte loads; bitwise. On a P40, ABBA 16 requests per arm: decode 88.77 -> 92.76 tok/s (+4.49%), per prompt +4.72% and +4.28%, 24/24 paired token sequences identical, prefill within noise. Set STRATA_HC_Q8_WIDE=0 to restore the earlier path.",
    "retire_after": "",
    "retired_in": ""
   },

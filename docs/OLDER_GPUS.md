@@ -141,7 +141,7 @@ sums round differently.
 | `STRATA_IQ_STAGE_TABLES=1` | Pascal | off | IQ3_XXS / IQ3_S tables staged in shared memory (bitwise the same output). |
 | `STRATA_DEQUANT_WIDE=0` | sm_61 | on | Back to the old dequantization. |
 | `STRATA_SM61_TABLE=0` | sm_61 | on | Back to the CUDA expert layout and `native_mmvq`. |
-| `STRATA_HC_Q8_WIDE=1` | sm_61, Q4 q4_lite | off | Stage Q8_0 hyper-connection down weights with 16-byte loads; bitwise, P40 reporter +5.85% decode. |
+| `STRATA_HC_Q8_WIDE=0` | sm_61, Q4 q4_lite | on | Back to the byte-load Q8 hyper-connection down read. The 16-byte shared-memory staging is bitwise; on one P40 it measured +4.5% decode over an ABBA run with identical tokens. |
 | `STRATA_SM52_TABLE=1` | sm_52 | off | Interleaved small-batch matvec table measured on a GTX TITAN X; bitwise, not yet tested on a 980 Ti. |
 | `STRATA_DENSE_F32=1` | Pascal | off | Large dense GEMMs as `cublasSgemm`. |
 | `STRATA_BF16_TC=0\|1` | sm_7x | on below sm_75 | BF16 projections on the FP16 tensor cores. |
@@ -258,6 +258,13 @@ replaces.
 | Expert mode 8 for the experts in VRAM (decode and verify windows) | the CUDA layout | on; `STRATA_SM61_TABLE=0` (or `STRATA_EXP_MODE=0`) |
 | The interleaved small-batch matvec with a P40 table (`kIlRows_61`) | `native_mmvq` | on; `STRATA_SM61_TABLE=0` (or `STRATA_MMVQ_IL=0`) |
 | The large dense GEMMs as `cublasSgemm` on FP32 copies of the FP16 operands | cuBLAS's FP16-operand kernels (4.3 TFLOPS instead of 7.6 for most chunk sizes) | **opt-in**, `STRATA_DENSE_F32=1` |
+| Wide Q8_0 hyper-connection down loads on q4_lite (two shared-memory staging passes of a warp's rows) | byte loads from the Q8_0 blocks, same arithmetic order | on; `STRATA_HC_Q8_WIDE=0` |
+
+The last row was measured on a P40 with `STRATA_HC_Q8_WIDE` off/on/on/off; each of the two engine loads per arm served four
+fresh requests for each of two 512-token prompts (16 measured requests per arm), greedy 32-token outputs. Mean decode went
+88.77 to 92.76 tok/s (+4.49%); each prompt was positive (+4.72% and +4.28%), and every one of the 24 paired token sequences
+was identical. Prefill was unchanged within the run-to-run noise (paired median +0.1%). The switch is automatically inactive
+on other compute capabilities and other geometries, and `=0` restores the earlier path without removing the kernel.
 
 The GEMM route is opt-in because its equality is a property of the cuBLAS build, not of the code. It was measured with cuBLAS
 12.4.5.8 only. Run `gemm_f32_parity` (a build with `-DSTRATA_BUILD_TESTS=ON`; exit 0 = every size bitwise) with your toolkit's

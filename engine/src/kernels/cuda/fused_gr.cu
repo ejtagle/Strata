@@ -2676,10 +2676,18 @@ __global__ void __launch_bounds__(THREADS) gr_down_q8w_kernel(GrMulti m, float* 
 
 constexpr int kFusedGrQ8WideMaxT = 5;
 static bool hc_q8_wide_on() {
-    static const bool env = [] { const char* v = std::getenv("STRATA_HC_Q8_WIDE"); return v != nullptr && v[0] == '1' && v[1] == '\0'; }();
-    if (!Q8W_OK || !env) return false;
-    // The path was built and measured for Pascal GP102 only.  Keep it off
-    // on Maxwell even when someone copies the same environment to both cards.
+    // Default on for the measured target: q4_lite built for sm_61 (GTX 10 /
+    // Tesla P40).  An explicit 0 (or off/false/no) is the rollback.
+    static const bool requested = [] {
+        const char* v = std::getenv("STRATA_HC_Q8_WIDE");
+        if (v == nullptr || v[0] == '\0') return true;
+        if (std::strcmp(v, "on") == 0 || std::strcmp(v, "true") == 0 || std::strcmp(v, "yes") == 0) return true;
+        if (std::strcmp(v, "off") == 0 || std::strcmp(v, "false") == 0 || std::strcmp(v, "no") == 0) return false;
+        return std::atoi(v) != 0;
+    }();
+    if (!Q8W_OK || !requested) return false;
+    // The path was measured for Pascal GP102 only.  Keep it off on Maxwell
+    // even when someone copies the same environment to both cards.
     static int ok_dev[64] = {};   // 0 unknown, 1 no, 2 yes
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) {
@@ -2693,7 +2701,16 @@ static bool hc_q8_wide_on() {
         if (!queried) (void) cudaGetLastError();
         ok_dev[dev] = (queried && major == 6 && minor == 1) ? 2 : 1;
     }
-    return ok_dev[dev] == 2;
+    if (ok_dev[dev] == 2) {
+        static bool printed = false;
+        if (!printed) {
+            printed = true;
+            std::fprintf(stderr, "strata hc: STRATA_HC_Q8_WIDE: sm_61 wide Q8_0 hyper-connection down read active "
+                                 "(STRATA_HC_Q8_WIDE=0 restores the previous read)\n");
+        }
+        return true;
+    }
+    return false;
 }
 #else
 constexpr bool Q8W_OK = false;   // HIP: the kernel is not built
@@ -12665,5 +12682,3 @@ bool fused_gr_read_persist(const FusedGrArgs*, int, void*) { return false; }
 #endif
 
 }  // namespace strata::kernels
-
-
