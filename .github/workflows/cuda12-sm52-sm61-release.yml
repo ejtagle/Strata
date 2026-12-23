@@ -1,0 +1,171 @@
+name: Strata CUDA 12 - P40 and GTX 980 Ti release
+
+# Every push to a branch builds the complete Windows x64 CUDA 12 engine for
+# Tesla P40 (sm_61) and GTX 980 Ti (sm_52), then publishes it as a GitHub
+# Release. The two cards share one fatbinary: each gets its own machine code
+# and neither has to JIT PTX. This is a fork release of the engine package,
+# not the signed upstream desktop installer.
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# A push must not cancel an older push's build. Different commits may build in
+# parallel; repeated runs for the same commit are serialised.
+concurrency:
+  group: strata-cuda12-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  windows-cuda12:
+    name: Windows x64 CUDA 12 (sm_61 + sm_52)
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # GitHub's windows-2022 image has the MSVC tools but does not put
+      # cl.exe on PATH. Put the x64 developer environment into GITHUB_ENV so
+      # build_cuda_windows.py finds the same compiler its Ninja build uses.
+      - name: Set up MSVC x64 developer environment
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw 'vswhere.exe not found' }
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'No Visual Studio installation with the C++ x64 tools was found' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found under $vs" }
+          Write-Output "Using Visual Studio at $vs"
+          cmd /d /s /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$') {
+              Write-Output "$($matches[1])=$($matches[2])"
+              Write-Output "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'cl.exe is still not on PATH after vcvars64' }
+
+      # CUDA 13 dropped Maxwell and Pascal code generation. 12.9.2 is the
+      # current CUDA 12 line used by upstream's CUDA 12 engine packaging.
+      # Install only what the engine compiles and links against.
+      - name: Install CUDA 12.9.2 toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.9.2'
+          method: 'network'
+          sub-packages: '["nvcc","cudart","cublas"]'
+          use-local-cache: true
+          log-file-suffix: 'strata-windows-cuda12'
+
+      - name: Verify build toolchain
+        shell: pwsh
+        run: |
+          $cuda = $env:CUDA_PATH
+          if (-not $cuda) { $cuda = $env:CUDA_PATH_V12_9 }
+          if (-not $cuda) { throw 'CUDA_PATH / CUDA_PATH_V12_9 is not set' }
+          & "$cuda\bin\nvcc.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'nvcc did not run' }
+          cmake --version
+          cl 2>&1 | Select-Object -First 2
+          python --version
+
+      # ARCHS overrides both build_cuda_windows.py's engine list and the
+      # picture reader's list. It writes real code for 52 and 61 and PTX for
+      # the newest (61); no CUDA 13 code is needed for either target card.
+      # Symbols are omitted from this fork package to keep each push build
+      # within the hosted runner's time and disk budget.
+      - name: Build complete Windows CUDA 12 engine package
+        shell: pwsh
+        env:
+          ARCHS: '52;61'
+          BUILD_JOBS: '3'
+          STRATA_KEEP_SYMBOLS: '0'
+          OUT: ${{ github.workspace }}\out-engine-win-cuda12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/packaging/build_cuda_windows.py cuda12
+          if ($LASTEXITCODE -ne 0) { throw "build_cuda_windows.py failed with exit code $LASTEXITCODE" }
+
+      - name: Package release asset
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'out-engine-win-cuda12'
+          $folder = Get-ChildItem -LiteralPath $out -Directory -Filter 'strata-*-windows-x86_64-cuda-cuda12' |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $folder) { throw "No CUDA 12 engine package folder under $out" }
+          $version = (Select-String -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'engine\CMakeLists.txt') \
+            -Pattern 'project\([^)]*VERSION\s+([0-9][0-9.]*)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $version) { throw 'Could not read the engine version' }
+          $short = $env:GITHUB_SHA.Substring(0, 7)
+          $asset = "strata-$version-windows-x86_64-cuda12-sm61-sm52-$short.zip"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zip = Join-Path (Join-Path $env:GITHUB_WORKSPACE 'dist') $asset
+          # tar.exe (bsdtar) is part of the hosted Windows image and makes the ZIP considerably faster than Compress-Archive.
+          & tar.exe -a -c -f $zip -C $folder.Parent.FullName $folder.Name
+          if ($LASTEXITCODE -ne 0) { throw 'tar.exe failed to make the release ZIP' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          "$hash  $asset" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+          if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+            $verify = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+            if ($verify -ne $hash) { throw 'ZIP checksum changed while writing the checksum file' }
+          }
+          Write-Output "asset=$asset"
+          Write-Output "sha256=$hash"
+          "asset=$asset" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Write release notes
+        shell: pwsh
+        env:
+          ASSET: ${{ steps.package.outputs.asset }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          $notes = @"
+          Strata engine $env:VERSION for Windows x86_64, built from ${{ github.repository }} at ${{ github.sha }}.
+
+          This is the fork's complete, self-contained CUDA 12 engine package for:
+          - Tesla P40 / GTX 10-series: compute capability 6.1 (sm_61 machine code)
+          - GTX 980 Ti / GTX 970 / Tesla M40: compute capability 5.2 (sm_52 machine code)
+
+          Built with CUDA 12.9.2. The package contains strata.exe, strata-vision.exe, the CUDA and MSVC runtime DLLs, BUILD.json, and licenses. The picture reader is built for both targets. Engine code for other architectures (sm_60, sm_70 and newer) is not in this two-architecture package.
+
+          SHA-256 of $env:ASSET: $env:SHA256
+
+          Extract the ZIP. Build provenance is in BUILD.json. This workflow proves compilation, packaging, and that the ZIP was produced; it does not run either GPU. The Maxwell sm_52 path is upstream's opt-in source path and remains a test path. Keep a previous release if you need to roll back.
+
+          This is an engine-package release, not a signed desktop installer.
+          "@
+          $notes | Set-Content -LiteralPath dist\RELEASE_NOTES.md -Encoding utf8
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $short = $env:GITHUB_SHA.Substring(0, 7)
+          $tag = "cuda12-sm61-sm52-$short-run$env:GITHUB_RUN_NUMBER"
+          $title = "Strata $env:VERSION CUDA 12 engine - P40 + GTX 980 Ti ($short)"
+          gh release create $tag (Join-Path 'dist' $env:ASSET) (Join-Path 'dist' "$env:ASSET.sha256") `
+            --target $env:GITHUB_SHA --title $title --notes-file dist\RELEASE_NOTES.md --latest
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          Write-Output "Published release $tag"
