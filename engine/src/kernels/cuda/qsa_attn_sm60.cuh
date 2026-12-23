@@ -29,6 +29,22 @@
 #include <cstdio>
 #include <cstdlib>
 
+// The GP100/GD102 half2 path needs FMA on half2 (sm_53 or newer).  An
+// sm_52 device pass must still see the host launcher symbols because this
+// header is included by the shared sm_61 decode unit, but it must not emit
+// the half2 kernels.  The host-side capability check never selects this path
+// on Maxwell, so only the declarations reach sm_52.
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 530)
+namespace strata::kernels::sm60_attn {
+inline bool sm60_hfma2_attn_enabled() { return false; }
+inline bool sm60_hfma2_hybrid_enabled() { return false; }
+inline void launch_sm60_hfma2_batch(const float*, const QsaAttnPools&,
+                                    const int32_t*, const int32_t*,
+                                    int64_t, const QsaShapes&, float*,
+                                    float*, int64_t, cudaStream_t, bool = false) {}
+}  // namespace strata::kernels::sm60_attn
+#else
+
 namespace strata::kernels::sm60_attn {
 
 constexpr int kHD = 256;
@@ -626,5 +642,7 @@ inline void launch_sm60_hfma2_batch(const float* q, const QsaAttnPools& pools,
 }
 
 }  // namespace strata::kernels::sm60_attn
+
+#endif  // __CUDA_ARCH__ < 530: no half2 FMA on sm_52
 
 #endif  // !defined(__HIPCC__)
