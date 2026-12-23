@@ -262,8 +262,8 @@ replaces.
 
 The last row was measured on a P40 with `STRATA_HC_Q8_WIDE` off/on/on/off; each of the two engine loads per arm served four
 fresh requests for each of two 512-token prompts (16 measured requests per arm), greedy 32-token outputs. Mean decode went
-88.77 to 92.76 tok/s (+4.49%); each prompt was positive (+4.72% and +4.28%), and every one of the 24 paired token sequences
-was identical. Prefill was unchanged within the run-to-run noise (paired median +0.1%). The switch is automatically inactive
+88.77 to 92.76 tok/s (+4.49%); each prompt was positive (+4.72% and +4.28%), and every one of the 16 ABBA-paired token
+sequences was identical. Prefill was unchanged within the run-to-run noise (paired median -0.08%; 8 of 16 pairs faster). The switch is automatically inactive
 on other compute capabilities and other geometries, and `=0` restores the earlier path without removing the kernel.
 
 The GEMM route is opt-in because its equality is a property of the cuBLAS build, not of the code. It was measured with cuBLAS

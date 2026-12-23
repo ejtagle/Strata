@@ -21962,7 +21962,7 @@
    ],
    "status": "default",
    "owner": "kernels/cuda",
-   "note": "On by default only where the q4_lite geometry is built for sm_61 (GTX 10 / Tesla P40); inactive on other compute capabilities and geometries. Stages Q8_0 hyper-connection down weights with 16-byte loads; bitwise. On a P40, ABBA 16 requests per arm: decode 88.77 -> 92.76 tok/s (+4.49%), per prompt +4.72% and +4.28%, 24/24 paired token sequences identical, prefill within noise. Set STRATA_HC_Q8_WIDE=0 to restore the earlier path.",
+   "note": "On by default only where the q4_lite geometry is built for sm_61 (GTX 10 / Tesla P40); inactive on other compute capabilities and geometries. Stages Q8_0 hyper-connection down weights with 16-byte loads; bitwise. On a P40, ABBA 16 requests per arm: decode 88.77 -> 92.76 tok/s (+4.49%), per prompt +4.72% and +4.28%, 16/16 ABBA-paired token sequences identical, prefill unchanged within noise. Set STRATA_HC_Q8_WIDE=0 to restore the earlier path.",
    "retire_after": "",
    "retired_in": ""
   },
