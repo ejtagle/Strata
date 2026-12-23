@@ -49,13 +49,16 @@ jobs:
           $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
           if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found under $vs" }
           Write-Output "Using Visual Studio at $vs"
-          cmd /d /s /c "`"$vcvars`" >nul && set" | ForEach-Object {
-            if ($_ -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$') {
-              Write-Output "$($matches[1])=$($matches[2])"
-              Write-Output "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            }
+          $devEnv = cmd /d /s /c "`"$vcvars`" >nul && set"
+          $pathLine = $devEnv | Where-Object { $_ -match '^(?i)Path=' } | Select-Object -Last 1
+          if (-not $pathLine) { throw 'vcvars64 did not report PATH' }
+          # Do not echo the developer environment: it may contain runner credentials.
+          $devEnv | Where-Object { $_ -match '^([A-Za-z_][A-Za-z0-9_()]*)=(.*)$' } | ForEach-Object {
+            Write-Output $_ | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
-          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'cl.exe is still not on PATH after vcvars64' }
+          # GITHUB_ENV reaches later steps; update this process too for the check below.
+          $env:Path = $pathLine.Substring($pathLine.IndexOf('=') + 1)
+          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw 'cl.exe is not on the vcvars64 PATH' }
 
       # CUDA 13 dropped Maxwell and Pascal code generation. 12.9.2 is the
       # current CUDA 12 line used by upstream's CUDA 12 engine packaging.
