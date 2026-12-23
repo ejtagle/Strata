@@ -111,8 +111,9 @@ jobs:
           $folder = Get-ChildItem -LiteralPath $out -Directory -Filter 'strata-*-windows-x86_64-cuda-cuda12' |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $folder) { throw "No CUDA 12 engine package folder under $out" }
-          $version = (Select-String -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'engine\CMakeLists.txt') \
-            -Pattern 'project\([^)]*VERSION\s+([0-9][0-9.]*)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $cmakeFile = Join-Path $env:GITHUB_WORKSPACE 'engine\CMakeLists.txt'
+          $versionMatch = Select-String -LiteralPath $cmakeFile -Pattern 'project\([^)]*VERSION\s+([0-9][0-9.]*)' | Select-Object -First 1
+          $version = $versionMatch.Matches[0].Groups[1].Value
           if (-not $version) { throw 'Could not read the engine version' }
           $short = $env:GITHUB_SHA.Substring(0, 7)
           $asset = "strata-$version-windows-x86_64-cuda12-sm61-sm52-$short.zip"
@@ -141,7 +142,7 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           $notes = @"
-          Strata engine $env:VERSION for Windows x86_64, built from ${{ github.repository }} at ${{ github.sha }}.
+          Strata engine $env:VERSION for Windows x86_64, built from $env:GITHUB_REPOSITORY at $env:GITHUB_SHA.
 
           This is the fork's complete, self-contained CUDA 12 engine package for:
           - Tesla P40 / GTX 10-series: compute capability 6.1 (sm_61 machine code)
