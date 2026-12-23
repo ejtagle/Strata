@@ -7,6 +7,7 @@
 #include "strata/core/arch_defaults.hpp"   // prompt_f16_resolve (inline)
 #include "strata/core/emulate.hpp"
 #include "strata/core/r9700_q4_pf.hpp"
+#include "strata/prefill/dense_f32_auto.hpp"
 #if defined(STRATA_HALO_Q4_BUILD)
 #include "strata/core/halo_q4.hpp"
 #endif
@@ -1360,10 +1361,64 @@ bool grow(uint16_t*& p, int64_t& have, int64_t want) {   // `have`, `want`: 2-by
     have = want;
     return true;
 }
+// STRATA_DENSE_F32=auto: grow both conversion buffers only from room above the configured reserve.  The old buffers
+// stay valid until both new allocations have succeeded, so a refusal or OOM leaves the BF16 path's scratch untouched.
+bool dense_f32_auto_grow(uint16_t*& w, int64_t& wh, int64_t want_w,
+                         uint16_t*& x, int64_t& xh, int64_t want_x,
+                         cudaStream_t stream, uint64_t reserve_bytes) {
+    using namespace strata::prefill::dense_f32_auto;
+    const uint64_t wb = (uint64_t) want_w * 2, xb = (uint64_t) want_x * 2;
+    const ScratchPlan plan = scratch_plan((uint64_t) wh * 2, (uint64_t) xh * 2, wb, xb);
+    if (plan.peak_new_bytes == 0) return true;   // the buffers already fit; reuse costs no further VRAM
+    size_t free_bytes = 0, total_bytes = 0;
+    if (cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    if (!admits(free_bytes, reserve_bytes, plan)) {
+        static bool said = false;
+        if (!said) {
+            said = true;
+            std::fprintf(stderr, "prefill gemm: STRATA_DENSE_F32=auto keeps the FP16 call on this shape: free %zu MiB, "
+                                 "peak new scratch %llu MiB, reserve %llu MiB + %llu MiB safety\n",
+                         free_bytes >> 20, (unsigned long long) (plan.peak_new_bytes >> 20),
+                         (unsigned long long) (reserve_bytes >> 20), (unsigned long long) (kSafetyBytes >> 20));
+        }
+        return false;
+    }
+    // Replacing a buffer after earlier work read it requires an idle stream.  Allocate first: if either allocation is
+    // refused the old pair remains the engine's scratch and the current GEMM falls back to the FP16 cuBLAS call.
+    if (cudaStreamSynchronize(stream) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    void* nw = nullptr;
+    void* nx = nullptr;
+    if (plan.weight_alloc_bytes && cudaMalloc(&nw, (size_t) plan.weight_alloc_bytes) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    if (plan.activation_alloc_bytes && cudaMalloc(&nx, (size_t) plan.activation_alloc_bytes) != cudaSuccess) {
+        (void) cudaGetLastError();
+        if (nw) (void) cudaFree(nw);
+        return false;
+    }
+    if (nw) {
+        if (w) (void) cudaFree(w);
+        w = static_cast<uint16_t*>(nw);
+        wh = (int64_t) (plan.weight_alloc_bytes / 2);
+    }
+    if (nx) {
+        if (x) (void) cudaFree(x);
+        x = static_cast<uint16_t*>(nx);
+        xh = (int64_t) (plan.activation_alloc_bytes / 2);
+    }
+    return true;
+}
 constexpr int64_t kXSliceElems = 16ll << 20;   // 32 MiB of FP16 activations per slice (64 MiB as fp32)
 
 #if defined(STRATA_EXPERIMENTAL_SM60)
-// ---- Pascal, opt-in (STRATA_DENSE_F32=1): the dense projections' FP16-operand GEMMs as cublasSgemm ----------------
+// ---- Pascal (STRATA_DENSE_F32): the dense projections' FP16-operand GEMMs as cublasSgemm --------------------------
 // Measured on a Tesla P40 (sm_61) with cuBLAS 12.4.5.8 (bench/results/2026-10-12-p40-sm61-kernels).  For FP16
 // operands with FP32 sums cuBLAS has two Maxwell kernels there, maxwell_sgemm_fp16_64x64 and _32x128, and picks the
 // slow one for most chunk sizes: the 10240 x 2560 qkv projection runs at 7.6 TFLOPS for T 7030-7040 and at 4.3 from
@@ -1376,8 +1431,10 @@ constexpr int64_t kXSliceElems = 16ll << 20;   // 32 MiB of FP16 activations per
 // ~144 at 6144+ rows, under ~408 at 2560 rows - cuBLAS switches one of them to another kernel family and the bits
 // differ, so those keep the FP16 call).  The weight goes through the BF16 path's conversion buffer (126 MiB for the
 // largest, 21 MiB more than that path's own), the activations through its slices.
-// Opt-in, and on Pascal (compute capability 6.x) only: the equality belongs to the cuBLAS build, so run
-// gemm_f32_parity with yours before turning it on; newer cards have tensor cores for the FP16 call.
+// Default auto on Pascal (compute capability 6.x) only.  It enables on the first measured shape that has enough room
+// without eating the configured VRAM reserve; otherwise that call keeps the FP16 path and may retry later.  =1 forces
+// it (any card, for the parity test), =0 turns it off.  The equality belongs to the cuBLAS build, so run
+// gemm_f32_parity with yours before forcing it; newer cards have tensor cores for the FP16 call.
 __global__ void f16_to_f32_kernel(const uint16_t* __restrict__ in, float* __restrict__ out, int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) out[i] = __half2float(__ushort_as_half(in[i]));
@@ -1387,15 +1444,23 @@ void f16_to_f32(const uint16_t* in, float* out, int64_t n, cudaStream_t st) {
     f16_to_f32_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, st>>>(in, out, n);
 }
 int g_dense_f32 = -1;   // gemm_set_dense_f32 (the parity test: 0 / 1 on any card); -1 = STRATA_DENSE_F32
-bool dense_f32_on() {
-    static const bool env = [] {
+int g_dense_f32_reserve_mib = -1;
+enum class DenseF32Use { Off, Forced, Auto };
+DenseF32Use dense_f32_use() {
+    if (g_dense_f32 >= 0) return g_dense_f32 != 0 ? DenseF32Use::Forced : DenseF32Use::Off;
+    // 0: off, 1: forced, 2: automatic.  Unset or "auto" is automatic; invalid text keeps the old atoi == 0 behaviour.
+    static const int mode = [] {
         const char* v = std::getenv("STRATA_DENSE_F32");
-        return v != nullptr && std::atoi(v) != 0;
+        if (v == nullptr || v[0] == '\0' || std::strcmp(v, "auto") == 0) return 2;
+        if (std::strcmp(v, "on") == 0 || std::strcmp(v, "true") == 0 || std::strcmp(v, "yes") == 0) return 1;
+        if (std::strcmp(v, "off") == 0 || std::strcmp(v, "false") == 0 || std::strcmp(v, "no") == 0) return 0;
+        return std::atoi(v) != 0 ? 1 : 0;
     }();
-    if (g_dense_f32 >= 0) return g_dense_f32 != 0;
-    if (!env) return false;
+    if (mode == 0) return DenseF32Use::Off;
     const int cc = current_cc();
-    return cc >= 60 && cc < 70;
+    if (cc < 60 || cc >= 70) return DenseF32Use::Off;
+    if (mode == 1) return DenseF32Use::Forced;
+    return g_dense_f32_reserve_mib >= 0 ? DenseF32Use::Auto : DenseF32Use::Off;   // engine gives us the reserve
 }
 // The smallest T taken for a weight of N rows and K columns (0: never): the measured shapes only - the 2560-column
 // qkv (10240 rows), query (12288) and gate (6144) projections, the 2560-row output projections (6144 and 4096
@@ -1549,8 +1614,10 @@ int hgemm_sm60_moe_splitk(int mode, int64_t T, int64_t N, int64_t K) {
 #endif
 #if !defined(__HIPCC__) && defined(STRATA_EXPERIMENTAL_SM60)
 void gemm_set_dense_f32(int mode) { g_dense_f32 = mode; }
+void gemm_set_dense_f32_reserve_mib(int mib) { g_dense_f32_reserve_mib = mib < 0 ? -1 : mib; }
 #else
 void gemm_set_dense_f32(int) {}
+void gemm_set_dense_f32_reserve_mib(int) {}
 #endif
 #if defined(STRATA_HALO_Q4_BUILD)
 #include "halo_inject.inc"
@@ -2013,32 +2080,45 @@ void Gemm::f16_impl(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, i
             return;
         }
     }
-    // Pascal, STRATA_DENSE_F32=1: cublasSgemm on FP32 copies (dense_f32_on above: where it is bitwise the FP16 call)
-    if (const int64_t min_t = beta == 0.0f ? dense_f32_min_t(N, K) : 0; min_t > 0 && T >= min_t && dense_f32_on()) {
-        const int64_t n_sl = (T * K + kXSliceElems - 1) / kXSliceElems;   // even slices of at most 64 MiB as fp32
-        const int64_t x_rows = (T + n_sl - 1) / n_sl;
-        // grow() frees a buffer an earlier GEMM on this stream may still read
-        if (tc_w_elems_ < 2 * N * K || tc_x_elems_ < 2 * x_rows * K) cudaStreamSynchronize((cudaStream_t) stream_);
-        if (grow(tc_w_, tc_w_elems_, 2 * N * K) && grow(tc_x_, tc_x_elems_, 2 * x_rows * K)) {
-            static bool said = false;
-            if (!said) {
-                said = true;
-                std::fprintf(stderr, "prefill gemm: the dense projections' FP16 GEMMs run as cublasSgemm on FP32 copies "
-                                     "(STRATA_DENSE_F32=1; gemm_f32_parity checks the bits against this cuBLAS)\n");
+    // Pascal, STRATA_DENSE_F32: cublasSgemm on FP32 copies (dense_f32_use above: where it is bitwise the FP16 call)
+    if (const int64_t min_t = beta == 0.0f ? dense_f32_min_t(N, K) : 0; min_t > 0 && T >= min_t) {
+        const DenseF32Use use = dense_f32_use();
+        if (use != DenseF32Use::Off) {
+            const int64_t n_sl = (T * K + kXSliceElems - 1) / kXSliceElems;   // even slices of at most 64 MiB as fp32
+            const int64_t x_rows = (T + n_sl - 1) / n_sl;
+            bool have = false;
+            if (use == DenseF32Use::Auto) {
+                have = dense_f32_auto_grow(tc_w_, tc_w_elems_, 2 * N * K, tc_x_, tc_x_elems_, 2 * x_rows * K,
+                                           (cudaStream_t) stream_, (uint64_t) g_dense_f32_reserve_mib << 20);
+            } else {
+                // grow() frees a buffer an earlier GEMM on this stream may still read
+                if (tc_w_elems_ < 2 * N * K || tc_x_elems_ < 2 * x_rows * K)
+                    cudaStreamSynchronize((cudaStream_t) stream_);
+                have = grow(tc_w_, tc_w_elems_, 2 * N * K) && grow(tc_x_, tc_x_elems_, 2 * x_rows * K);
             }
-            float* const wf = reinterpret_cast<float*>(tc_w_);
-            float* const xf = reinterpret_cast<float*>(tc_x_);
-            f16_to_f32(W, wf, N * K, (cudaStream_t) stream_);
-            for (int64_t t0 = 0; t0 < T; t0 += x_rows) {
-                const int64_t n = std::min<int64_t>(x_rows, T - t0);
-                f16_to_f32(X + t0 * K, xf, n * K, (cudaStream_t) stream_);
-                ck(cublasSgemm((cublasHandle_t) handle_, CUBLAS_OP_T, CUBLAS_OP_N, (int) N, (int) n, (int) K, &alpha, wf, (int) K,
-                               xf, (int) K, &beta, Y + t0 * ldy, (int) ldy),
-                   "cublasSgemm (FP16 operands, STRATA_DENSE_F32)");
+            if (have) {
+                static bool said = false;
+                if (!said) {
+                    said = true;
+                    std::fprintf(stderr,
+                                 "prefill gemm: the dense projections' FP16 GEMMs run as cublasSgemm on FP32 copies "
+                                 "(STRATA_DENSE_F32=%s; gemm_f32_parity checks the bits against this cuBLAS)\n",
+                                 use == DenseF32Use::Auto ? "auto" : "1");
+                }
+                float* const wf = reinterpret_cast<float*>(tc_w_);
+                float* const xf = reinterpret_cast<float*>(tc_x_);
+                f16_to_f32(W, wf, N * K, (cudaStream_t) stream_);
+                for (int64_t t0 = 0; t0 < T; t0 += x_rows) {
+                    const int64_t n = std::min<int64_t>(x_rows, T - t0);
+                    f16_to_f32(X + t0 * K, xf, n * K, (cudaStream_t) stream_);
+                    ck(cublasSgemm((cublasHandle_t) handle_, CUBLAS_OP_T, CUBLAS_OP_N, (int) N, (int) n, (int) K,
+                                   &alpha, wf, (int) K, xf, (int) K, &beta, Y + t0 * ldy, (int) ldy),
+                       "cublasSgemm (FP16 operands, STRATA_DENSE_F32)");
+                }
+                return;
             }
-            return;
+            cudaGetLastError();   // no room for the copies: the FP16 call below
         }
-        cudaGetLastError();   // no room for the copies: the FP16 call below
     }
 #endif
 #if defined(__HIPCC__)

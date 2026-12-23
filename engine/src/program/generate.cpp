@@ -12447,6 +12447,10 @@ int main(int argc, char** argv) {
             o.expert_cache = (int) fit;
         }
     }
+    // STRATA_DENSE_F32=auto may grow the prompt GEMM's conversion buffers only from room above this final reserve.
+    // Use the larger of the first and later-card reserves so a layer split never enables the route on money it needs.
+    strata::prefill::gemm_set_dense_f32_reserve_mib(
+        std::max(o.vram_reserve_mib, o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib));
     // plan v0.3 P6: a native pack's blobs differ per layer, so the same VRAM holds more experts than slots of
     // the largest blob would. The shared cache below sizes slots in profile order.
     // #369: that list does not match --expert-cache-per-layer. A range is layer * quota + n, so a size cut for

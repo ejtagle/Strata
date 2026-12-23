@@ -8442,13 +8442,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/gemm.cu",
-     "line": 1392,
+     "line": 1453,
      "backend": "cuda",
      "fn": "getenv"
     }
    ],
-   "parse": "int",
-   "default_state": null,
+   "parse": "auto|int",
+   "default_state": "auto",
    "code_default": null,
    "engine_sets": [],
    "engine_defaults": [],
@@ -8458,11 +8458,12 @@
    "doc_mentions": [
     "docs/COMMUNITY_BENCHMARKS.md:112",
     "docs/OLDER_GPUS.md:26",
-    "docs/OLDER_GPUS.md:140",
-    "docs/OLDER_GPUS.md:254",
-    "docs/OLDER_GPUS.md:330",
-    "docs/OLDER_GPUS.md:364",
-    "docs/OLDER_GPUS.md:367",
+    "docs/OLDER_GPUS.md:148",
+    "docs/OLDER_GPUS.md:262",
+    "docs/OLDER_GPUS.md:273",
+    "docs/OLDER_GPUS.md:355",
+    "docs/OLDER_GPUS.md:389",
+    "docs/OLDER_GPUS.md:392",
     "docs/bench-results/2026-10-12-p40-sm61-kernels/README.md:9",
     "docs/bench-results/2026-10-12-p40-sm61-kernels/README.md:15",
     "docs/bench-results/2026-10-12-p40-sm61-kernels/README.md:129",
@@ -8476,9 +8477,9 @@
    "since": "v0.2.16",
    "last_commit": "4058aa782b",
    "last_date": "2026-11-17",
-   "status": "opt-in",
+   "status": "default",
    "owner": "prefill",
-   "note": "[auto] documented for users (docs/COMMUNITY_BENCHMARKS.md:65), 6 more",
+   "note": "On compute capability 6.x the measured dense FP16 GEMMs switch to cublasSgemm on FP32 copies automatically only when free VRAM above the configured reserve (plus 32 MiB safety) covers the peak new scratch. Lazy: no allocation for ineligible shapes. Buffers are shared with the Pascal BF16 conversion path and persist to a high-water mark (q4_lite: up to 64 MiB weight + 64 MiB activations; about 20 MiB net weight growth on the measured FlashNext model). TITAN X prompt 91.5 -> 95.7 tok/s (+4.6%), decode unchanged; P40 ~7k prompt 437-443 -> 464-474 tok/s after other defaults. STRATA_DENSE_F32=0 disables it; =1 forces it (parity depends on cuBLAS build).",
    "retire_after": "",
    "retired_in": ""
   },

@@ -705,6 +705,11 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(fit_out_rule_test PRIVATE include)
   add_test(NAME fit_out_rule_test COMMAND fit_out_rule_test)
 
+  # STRATA_DENSE_F32=auto: only grow the shared BF16 scratch from free VRAM above the configured reserve (no GPU)
+  add_executable(dense_f32_auto_test tests/prefill/dense_f32_auto_test.cpp)
+  target_include_directories(dense_f32_auto_test PRIVATE include)
+  add_test(NAME dense_f32_auto_test COMMAND dense_f32_auto_test)
+
   # STRATA_Q8_TC_EXACT=1|2: opt-in 0-ULP coalesced cp.async.cg + exact-8 mma.m16n8k16 Q8_0 wide MMVQ (ncols=9..16, no GPU)
   add_executable(q8_tc_exact_test tests/core/q8_tc_exact_test.cpp)
   target_include_directories(q8_tc_exact_test PRIVATE include)

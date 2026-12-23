@@ -23,7 +23,7 @@ unchanged. Numbers are the reporters' own, on one machine each, unless the text 
 | --- | --- | --- | --- |
 | Quadro M6000, GTX 900 series (Maxwell) | 5.2 | a source build with CUDA 12.x | Opt-in, one reporter, [below](#maxwell-sm_52). No native half-precision arithmetic. Not in the ready-made CUDA 12 engine |
 | Tesla P100 | 6.0 | the CUDA 12 engine | `__dp4a` emulated (bit-exact); BF16 projections through fp32; seven scheduling switches on by default ([below](#tesla-p100-sm_60)); opt-in `STRATA_Q8_SM60=1` ([below](#pascal-gp100-a-q8_0-decode-kernel-opt-in)) |
-| Tesla P40 / P4, GTX 10 series | 6.1 | the CUDA 12 engine | BF16 projections through fp32 (cuBLAS has no BF16 GEMM there); dense weights dequantized by a wide kernel; expert mode 8 and its own interleaved-matvec table; opt-in `STRATA_DENSE_F32=1` ([below](#tesla-p40-sm_61-what-was-measured-and-changed)) |
+| Tesla P40 / P4, GTX 10 series | 6.1 | the CUDA 12 engine | BF16 projections through fp32 (cuBLAS has no BF16 GEMM there); dense weights dequantized by a wide kernel; expert mode 8 and its own interleaved-matvec table; `STRATA_DENSE_F32=auto` when spare VRAM remains above the reserve ([below](#tesla-p40-sm_61-what-was-measured-and-changed)) |
 | Tesla V100, Titan V | 7.0 | the CUDA 12 engine | BF16 projections on the FP16 tensor cores; prompt attention on `mma.m8n8k4`; a leaner attention kernel. See [NVIDIA_V100.md](NVIDIA_V100.md) |
 | RTX 20 (Turing) | 7.5 | **supported**, the ready-made engine | opt-in `STRATA_BF16_TC=1` runs the BF16 projections on the FP16 tensor cores |
 
@@ -145,7 +145,7 @@ sums round differently.
 | `STRATA_SM61_TABLE=0` | sm_61 | on | Back to the CUDA expert layout and `native_mmvq`. |
 | `STRATA_HC_Q8_WIDE=0` | sm_61, Q4 q4_lite | on | Back to the byte-load Q8 hyper-connection down read. The 16-byte shared-memory staging is bitwise; on one P40 it measured +4.5% decode over an ABBA run with identical tokens. |
 | `STRATA_SM52_TABLE=0` | sm_52 | on | Back to the native small-batch matvec. The table is bitwise and cut the dense-projection stage from 8.92 to 7.76 ms/window on a GTX TITAN X; end-to-end was unchanged there because experts came from an SSD. |
-| `STRATA_DENSE_F32=1` | Pascal | off | Large dense GEMMs as `cublasSgemm`. |
+| `STRATA_DENSE_F32=0` | sm_6x | auto | Turns off the FP32-copy cuBLAS route; `=1` forces it even when automatic admission would decline. |
 | `STRATA_BF16_TC=0\|1` | sm_7x | on below sm_75 | BF16 projections on the FP16 tensor cores. |
 | `STRATA_PROMPT_ATTN_OLD=1` | Volta | off | The decode kernel for prompts instead of the Volta kernel. |
 | `STRATA_ATTN_PRE75=0` | sm_70, gfx103x | on | Turns the #540 attention kernel off. `=1` turns it on for another wave32 AMD card. |
@@ -259,7 +259,7 @@ replaces.
 | Wide dequantization (a thread per 8 values, 16-bit loads, 16-byte stores) for Q4_K / Q5_K / Q6_K / IQ4_XS | a thread per 32 values with byte loads | on; `STRATA_DEQUANT_WIDE=0` |
 | Expert mode 8 for the experts in VRAM (decode and verify windows) | the CUDA layout | on; `STRATA_SM61_TABLE=0` (or `STRATA_EXP_MODE=0`) |
 | The interleaved small-batch matvec with a P40 table (`kIlRows_61`) | `native_mmvq` | on; `STRATA_SM61_TABLE=0` (or `STRATA_MMVQ_IL=0`) |
-| The large dense GEMMs as `cublasSgemm` on FP32 copies of the FP16 operands | cuBLAS's FP16-operand kernels (4.3 TFLOPS instead of 7.6 for most chunk sizes) | **opt-in**, `STRATA_DENSE_F32=1` |
+| The large dense GEMMs as `cublasSgemm` on FP32 copies of the FP16 operands | cuBLAS's FP16-operand kernels (4.3 TFLOPS instead of 7.6 for most chunk sizes) | **auto on Pascal** when spare VRAM remains; `STRATA_DENSE_F32=0` off, `=1` force |
 | Wide Q8_0 hyper-connection down loads on q4_lite (two shared-memory staging passes of a warp's rows) | byte loads from the Q8_0 blocks, same arithmetic order | on; `STRATA_HC_Q8_WIDE=0` |
 
 The last row was measured on a P40 with `STRATA_HC_Q8_WIDE` off/on/on/off; each of the two engine loads per arm served four
@@ -268,9 +268,19 @@ fresh requests for each of two 512-token prompts (16 measured requests per arm),
 sequences was identical. Prefill was unchanged within the run-to-run noise (paired median -0.08%; 8 of 16 pairs faster). The switch is automatically inactive
 on other compute capabilities and other geometries, and `=0` restores the earlier path without removing the kernel.
 
-The GEMM route is opt-in because its equality is a property of the cuBLAS build, not of the code. It was measured with cuBLAS
-12.4.5.8 only. Run `gemm_f32_parity` (a build with `-DSTRATA_BUILD_TESTS=ON`; exit 0 = every size bitwise) with your toolkit's
-library before you set it.
+The GEMM route's equality is a property of the cuBLAS build, not of the code. It was measured with cuBLAS 12.4.5.8 on
+the P40; newer cards have tensor cores and do not take this route. `gemm_f32_parity` (a build with
+`-DSTRATA_BUILD_TESTS=ON`; exit 0 = every size bitwise) checks another library. `STRATA_DENSE_F32=1` forces the route
+without an admission check; `=0` turns it off.
+
+On Pascal the route is otherwise automatic. It runs only the measured shapes (`dense_f32_min_t`), so short prompts do
+not allocate it. Before the first eligible shape it compares free VRAM with the new-allocation peak (the old conversion
+buffers stay alive until both replacements exist), requires the engine's final `--vram-reserve-mib` plus a 32 MiB
+safety margin to remain free, and otherwise keeps the FP16 cuBLAS call without disturbing the existing BF16 scratch.
+Once a buffer fits, later calls reuse it without another headroom check. The two buffers are the shared BF16 conversion
+buffers; for q4_lite their gross high-water is at most 64 MiB of weight copy plus a 64 MiB FP32 activation slice
+(80 MiB at a 2,048-token chunk, 128 MiB at 8,192). On the measured FlashNext model the largest weight copy is about
+120 MiB and only about 20 MiB beyond the BF16 buffer already allocated, with the activation slice reused too.
 
 `STRATA_GR_FAST=1` is slower on the P40 below 5 tokens, and `STRATA_PREFILL_CPU_SHARE=auto` and `STRATA_ADAPT_OVERLAP=1` gave
 nothing there.

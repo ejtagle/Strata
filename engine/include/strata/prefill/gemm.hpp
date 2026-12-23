@@ -226,11 +226,14 @@ private:
     bool mxfp8_nocache_ = false;
 };
 
-/// Pascal, opt-in: Gemm::f16's large dense shapes as cublasSgemm on FP32 copies (gemm.cu; bitwise the FP16 call's
-/// result at the sizes it takes with the cuBLAS it was measured on).  0 off, 1 on (any card), -1 the default
-/// (STRATA_DENSE_F32=1 on compute capability 6.x, else off).  For gemm_f32_parity; a no-op outside the experimental
+/// Pascal: Gemm::f16's large dense shapes as cublasSgemm on FP32 copies (gemm.cu; bitwise the FP16 call's result at
+/// the sizes it takes with the cuBLAS it was measured on).  0 off, 1 on (any card), -1 the default
+/// (STRATA_DENSE_F32=auto on compute capability 6.x, else off).  For gemm_f32_parity; a no-op outside the experimental
 /// CUDA 12 build.
 void gemm_set_dense_f32(int mode);
+/// VRAM the engine must still have free after an automatic FP32 GEMM scratch admission.  Set from the final
+/// --vram-reserve-mib plan; a negative value (unset) keeps auto disabled.  No effect on explicit =1 or =0.
+void gemm_set_dense_f32_reserve_mib(int mib);
 
 /// HIP on gfx103x (RDNA2), for the current device: rocBLAS's tuned GEMMs there are FP16 in -> FP16 out only (FP16 or
 /// BF16 in -> FP32 out runs ~6x slower), so the prompt path's 16-bit GEMMs run in FP16 (Gemm::set_f16_io,

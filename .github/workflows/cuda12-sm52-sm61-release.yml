@@ -190,7 +190,7 @@ jobs:
           Packages:
           $listing
 
-          The default flash_next engine is for the Strata server's general route. The q4_lite shape engine is the Qwen4 engine; on a P40 its bitwise wide hyper-connection read is now on by default when STRATA_HC_Q8 is active (a 16-request-per-arm ABBA measured +4.49% decode, identical tokens; STRATA_HC_Q8_WIDE=0 rolls it back). On sm_52, the bitwise interleaved-matvec table is on by default too: a TITAN X run measured its dense-projection stage 8.92 -> 7.76 ms/window and end-to-end decode neutral while the SSD was the bottleneck. STRATA_SM52_TABLE=0 restores the previous lookup; a GTX 980 Ti run is still wanted.
+          The default flash_next engine is for the Strata server's general route. The q4_lite shape engine is the Qwen4 engine; on a P40 its bitwise wide hyper-connection read is now on by default when STRATA_HC_Q8 is active (a 16-request-per-arm ABBA measured +4.49% decode, identical tokens; STRATA_HC_Q8_WIDE=0 rolls it back). On sm_52, the bitwise interleaved-matvec table is on by default too: a TITAN X run measured its dense-projection stage 8.92 -> 7.76 ms/window and end-to-end decode neutral while the SSD was the bottleneck. STRATA_SM52_TABLE=0 restores the previous lookup; a GTX 980 Ti run is still wanted. On Pascal (sm_6x), STRATA_DENSE_F32 now defaults to auto: an eligible long-prompt GEMM uses FP32-copy cublasSgemm only when free VRAM above the configured reserve plus 32 MiB covers the peak new scratch (at most 184 MiB gross; buffers are shared with the BF16 path, and enough existing capacity needs no further VRAM). It never evicts an expert slot; STRATA_DENSE_F32=0 turns it off and =1 forces it.
 
           SHA-256:
           $checks
