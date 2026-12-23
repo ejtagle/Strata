@@ -455,6 +455,23 @@ __global__ void repack_q45_k_tiled_kernel(const uint8_t* __restrict__ src, uint2
     }
 }
 
+// SM 6.0 added the native double atomicAdd.  Maxwell (sm_52) has no such
+// instruction, so use a compare-and-swap loop there.  The sm_60+ device code
+// still calls atomicAdd directly, with the same operands and result.
+__device__ __forceinline__ void vhead_atomic_add_f64(double* address, double value) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 600)
+    unsigned long long* bits = reinterpret_cast<unsigned long long*>(address);
+    unsigned long long old = *bits;
+    for (;;) {
+        const unsigned long long assumed = old;
+        old = atomicCAS(bits, assumed, __double_as_longlong(value + __longlong_as_double(assumed)));
+        if (old == assumed) break;
+    }
+#else
+    atomicAdd(address, value);
+#endif
+}
+
 __global__ void vhead_prep_kernel(const Q81Block* __restrict__ xq, int n_in, int T,
                                   float* __restrict__ x_norm, float* __restrict__ x_norm_sb,
                                   float* __restrict__ x_sum, int32_t* __restrict__ d_max_lo,
@@ -489,7 +506,7 @@ __global__ void vhead_prep_kernel(const Q81Block* __restrict__ xq, int n_in, int
         }
         x_sum[(size_t) t * nb32 + b] = (float) s * dx;
         const int grp = b / bpg;
-        atomicAdd(&s_grp[grp], (double) dx * (double) dx * (double) q_sq);
+        vhead_atomic_add_f64(&s_grp[grp], (double) dx * (double) dx * (double) q_sq);
     }
     __syncthreads();
     if (tid == 0) {
