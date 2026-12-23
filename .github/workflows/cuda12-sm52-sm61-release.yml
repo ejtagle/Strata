@@ -190,7 +190,7 @@ jobs:
           Packages:
           $listing
 
-          The default flash_next engine is for the Strata server's general route. The q4_lite shape engine is the Qwen4 engine; on a P40 its bitwise wide hyper-connection read is now on by default when STRATA_HC_Q8 is active (a 16-request-per-arm ABBA measured +4.49% decode, identical tokens; STRATA_HC_Q8_WIDE=0 rolls it back). On a 980 Ti, STRATA_SM52_TABLE=1 remains opt-in for the bitwise interleaved-matvec table measured on a TITAN X and still needs your own A/B.
+          The default flash_next engine is for the Strata server's general route. The q4_lite shape engine is the Qwen4 engine; on a P40 its bitwise wide hyper-connection read is now on by default when STRATA_HC_Q8 is active (a 16-request-per-arm ABBA measured +4.49% decode, identical tokens; STRATA_HC_Q8_WIDE=0 rolls it back). On sm_52, the bitwise interleaved-matvec table is on by default too: a TITAN X run measured its dense-projection stage 8.92 -> 7.76 ms/window and end-to-end decode neutral while the SSD was the bottleneck. STRATA_SM52_TABLE=0 restores the previous lookup; a GTX 980 Ti run is still wanted.
 
           SHA-256:
           $checks

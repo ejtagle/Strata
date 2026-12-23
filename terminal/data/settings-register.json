@@ -91638,13 +91638,13 @@
    "reads": [
     {
      "file": "engine/src/kernels/cuda/native_mmvq.cu",
-     "line": 6948,
+     "line": 6950,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
    ],
    "parse": "int",
-   "default_state": null,
+   "default_state": "on",
    "code_default": null,
    "engine_sets": [],
    "engine_defaults": [],
@@ -91653,11 +91653,11 @@
    "launch_reads": [],
    "doc_mentions": [
     "docs/OLDER_GPUS.md:64",
-    "docs/OLDER_GPUS.md:145"
+    "docs/OLDER_GPUS.md:147"
    ],
-   "status": "opt-in",
+   "status": "default",
    "owner": "kernels/cuda",
-   "note": "Opt-in (off): sm_52 only, requires the experimental CUDA 12 build. Maxwell interleaved small-batch matvec rows from closed PR #3596, measured bitwise on a GTX TITAN X (Q6_K 2560x10240 T=1 354 -> 141 us). Not yet benchmarked on a GTX 980 Ti.",
+   "note": "On by default on compute capability 5.2 only. Maxwell interleaved small-batch matvec table from closed PR #3596, measured bitwise against native_mmvq on a GTX TITAN X; every selected table cell was at least 3% faster, and the dense-projection stage went 8.92 -> 7.76 ms/window in the attached benchmark. End-to-end decode was unchanged there because the model waited on SSD expert fetches. Not yet run on a GTX 980 Ti. No extra VRAM; STRATA_SM52_TABLE=0 restores the previous lookup.",
    "retire_after": "",
    "retired_in": ""
   },

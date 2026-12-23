@@ -6942,10 +6942,12 @@ bool sm60_table_on() { const char* v = std::getenv("STRATA_SM60_TABLE"); return 
 // Pascal (sm_61: Tesla P40 / P4, GTX 10 series; native dp4a): the same interleaved kernels (bitwise equal to
 // native_mmvq's, mmvq_il_parity), its own table kIlRows_61.  STRATA_SM61_TABLE=0 keeps native_mmvq's kernels.
 bool sm61_table_on() { const char* v = std::getenv("STRATA_SM61_TABLE"); return v == nullptr || std::atoi(v) != 0; }
-// Maxwell (sm_52): opt-in, measured on a GTX TITAN X (PR #3596).  The table
-// has never been benchmarked on a GTX 980 Ti, so only this explicit switch
-// admits it; unset keeps the previous native_mmvq path on sm_52.
-bool sm52_table_on() { const char* v = std::getenv("STRATA_SM52_TABLE"); return v != nullptr && std::atoi(v) != 0; }
+// Maxwell (sm_52): on by default.  PR #3596 measured every non-zero cell on
+// a GTX TITAN X as at least 3% faster than native_mmvq and every tested
+// result bitwise equal.  Cells not in the table keep native_mmvq, so an
+// unsupported shape cannot be made slower by selecting this table.  Set
+// STRATA_SM52_TABLE=0 to restore the previous lookup everywhere.
+bool sm52_table_on() { const char* v = std::getenv("STRATA_SM52_TABLE"); return v == nullptr || std::atoi(v) != 0; }
 bool il_arch_ok() {
 #if defined(__HIPCC__)
     static const bool opt = [] {

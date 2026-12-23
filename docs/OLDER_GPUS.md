@@ -60,9 +60,11 @@ the build stops as before. `setup.py` does not install an engine for a Maxwell c
 code for it. On a PC with only Maxwell cards it lists the card as not supported, prints this recipe as a warning and stops. If you
 try the build, please post a short chat and one code answer from the card.
 
-The fork's Windows CUDA 12 release contains machine code for sm_52 alongside sm_61. Opt in to the Maxwell interleaved small-batch
-matvec table with `STRATA_SM52_TABLE=1`; it was measured bitwise against the default on a GTX TITAN X (sm_52), not yet on a
-GTX 980 Ti. It is off by default and makes no arithmetic change.
+The fork's Windows CUDA 12 release contains machine code for sm_52 alongside sm_61. Its Maxwell interleaved small-batch
+matvec table is on by default on compute capability 5.2; `STRATA_SM52_TABLE=0` restores the previous lookup. On a GTX TITAN X
+(sm_52), PR #3596's table made every selected (type, columns, row-class) cell at least 3% faster than `native_mmvq` and was
+bitwise equal; its full-server decode was unchanged within noise because that model waited on SSD expert fetches. The table
+has not been run on a GTX 980 Ti. It uses no extra VRAM and changes no arithmetic; cells outside the table keep `native_mmvq`.
 
 ## NVIDIA: the CUDA 12 engine
 
@@ -142,7 +144,7 @@ sums round differently.
 | `STRATA_DEQUANT_WIDE=0` | sm_61 | on | Back to the old dequantization. |
 | `STRATA_SM61_TABLE=0` | sm_61 | on | Back to the CUDA expert layout and `native_mmvq`. |
 | `STRATA_HC_Q8_WIDE=0` | sm_61, Q4 q4_lite | on | Back to the byte-load Q8 hyper-connection down read. The 16-byte shared-memory staging is bitwise; on one P40 it measured +4.5% decode over an ABBA run with identical tokens. |
-| `STRATA_SM52_TABLE=1` | sm_52 | off | Interleaved small-batch matvec table measured on a GTX TITAN X; bitwise, not yet tested on a 980 Ti. |
+| `STRATA_SM52_TABLE=0` | sm_52 | on | Back to the native small-batch matvec. The table is bitwise and cut the dense-projection stage from 8.92 to 7.76 ms/window on a GTX TITAN X; end-to-end was unchanged there because experts came from an SSD. |
 | `STRATA_DENSE_F32=1` | Pascal | off | Large dense GEMMs as `cublasSgemm`. |
 | `STRATA_BF16_TC=0\|1` | sm_7x | on below sm_75 | BF16 projections on the FP16 tensor cores. |
 | `STRATA_PROMPT_ATTN_OLD=1` | Volta | off | The decode kernel for prompts instead of the Volta kernel. |
