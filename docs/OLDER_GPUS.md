@@ -279,7 +279,7 @@ buffers stay alive until both replacements exist), requires the engine's final `
 safety margin to remain free, and otherwise keeps the FP16 cuBLAS call without disturbing the existing BF16 scratch.
 Once a buffer fits, later calls reuse it without another headroom check. The two buffers are the shared BF16 conversion
 buffers; for q4_lite their gross high-water is at most 64 MiB of weight copy plus a 64 MiB FP32 activation slice
-(80 MiB at a 2,048-token chunk, 128 MiB at 8,192). On the measured FlashNext model the largest weight copy is about
+(80 MiB for a 2,048-token GEMM call, 128 MiB at 8,192). On the measured FlashNext model the largest weight copy is about
 120 MiB and only about 20 MiB beyond the BF16 buffer already allocated, with the activation slice reused too.
 
 `STRATA_GR_FAST=1` is slower on the P40 below 5 tokens, and `STRATA_PREFILL_CPU_SHARE=auto` and `STRATA_ADAPT_OVERLAP=1` gave
